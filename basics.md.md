@@ -234,3 +234,324 @@ When you use the **API directly**:
 - Each turn, you add new entries to the `messages` list and send it again.
 
 ---
+
+
+
+
+
+---
+
+
+
+
+# Agent with tools 
+
+
+# 📝 Detailed Notes on the LLM + Tools Graph Setup
+
+---
+
+## 1. Introduction
+
+The goal of this program is to create a chatbot that can **answer normal text queries** _and_ intelligently decide when to call a **custom tool** (a Python function) to fetch data. The **tool** here is a stock price retriever.
+
+Instead of writing an `if`/`else` ourselves, we let the **LLM decide**:
+
+- If the user asks something factual (e.g., _"What’s AMZN price?"_), the LLM issues a tool call.
+- If not, it just responds directly.
+
+The **LangGraph `StateGraph`** acts as a workflow engine that wires the steps (chatbot node → tools node → back to chatbot → end).
+
+---
+
+```python
+from dotenv import load_dotenv
+from typing import TypedDict, Annotated
+
+load_dotenv()
+
+from langchain.chat_models import init_chat_model
+from langgraph.graph import StateGraph, START, END
+from langgraph.graph.message import add_messages
+from langchain_core.tools import tool
+from langgraph.prebuilt import ToolNode, tools_condition
+from IPython.display import display, Image
+
+# ---- State Definition ----
+class State(TypedDict):
+    messages: Annotated[list, add_messages]  # conversation history
+
+# ---- Define a Tool ----
+@tool
+def get_stock_price(symbol: str) -> float:
+    '''Return the current price of a stock given the stock symbol.'''
+    return {
+        "MSFT": 200.3,
+        "AAPL": 100.4,
+        "AMZN": 150.0,
+        "RIL": 87.6
+    }.get(symbol, 0.0)
+
+tools = [get_stock_price]  
+
+# ---- LLM with Tools ----
+llm = init_chat_model("google_genai:gemini-2.0-flash")
+llm_with_tools = llm.bind_tools(tools)
+
+# ---- Chatbot Node ----
+def chatbot(state: State) -> State:  
+    return {
+        "messages": llm_with_tools.invoke(state["messages"])
+    }
+
+# ---- Build Graph ----
+builder = StateGraph(State)
+builder.add_node(chatbot)
+builder.add_node("tools", ToolNode(tools))
+
+# Flow: START → chatbot
+builder.add_edge(START, "chatbot")
+
+# Conditional edges: if tool call → go to "tools"; else → END
+builder.add_conditional_edges("chatbot", tools_condition,
+    {
+        "tools": "tools", 
+        END: END 
+    }
+)
+
+# If a tool is called, feed its result back to chatbot → then END
+builder.add_edge("tools", "chatbot")
+builder.add_edge("chatbot", END)
+
+graph = builder.compile()
+
+# ---- Run Graph ----
+state = graph.invoke({
+    "messages": [{"role": "user", "content": "What is the price of AMZN stock right now?"}]
+})
+
+print(state["messages"][-1].content)
+
+```
+
+## 2. Step-by-Step Explanation
+
+### **(a) Imports and Setup**
+
+```python
+from dotenv import load_dotenv
+from typing import TypedDict, Annotated
+load_dotenv()
+```
+
+- `dotenv` loads API keys from `.env` (needed if you’re using services like OpenAI/Gemini).
+    
+- `TypedDict` defines a structured state object. `Annotated` with `add_messages` lets LangGraph know _this field holds conversation history_.
+    
+
+So: the **graph state** = a dictionary with a `messages` list.
+
+---
+
+### **(b) Defining the Tool**
+
+```python
+@tool
+def get_stock_price(symbol: str) -> float:
+    '''Return the current price of a stock given the stock symbol.'''
+    return {
+        "MSFT": 200.3,
+        "AAPL": 100.4,
+        "AMZN": 150.0,
+        "RIL": 87.6
+    }.get(symbol, 0.0)
+```
+
+- `@tool` is a LangChain decorator. It:
+    
+    1. Wraps the function with metadata (docstring, params, return type).
+        
+    2. Exposes it to the LLM in the same way as an API schema (like OpenAPI spec).
+        
+    3. Lets the LLM say: _"Call get_stock_price with symbol=AMZN"_ instead of guessing text.
+        
+
+This is why LLMs can “decide” to use your Python function.
+
+---
+
+### **(c) Initializing the Model**
+
+```python
+llm = init_chat_model("google_genai:gemini-2.0-flash")
+llm_with_tools = llm.bind_tools(tools)
+```
+
+- `llm` is just a plain chat model (like a text generator).
+    
+- `bind_tools(tools)` reconfigures the model:
+    
+    - It now knows about `get_stock_price`.
+        
+    - Its output schema changes: instead of only `"role": "assistant", "content": "..."`, it may return `"tool_calls": [...]` when it decides a tool is needed.
+        
+
+Without this binding, your tool would never be triggered.
+
+---
+
+### **(d) Chatbot Node**
+
+```python
+def chatbot(state: State) -> State:  
+    return {
+        "messages": llm_with_tools.invoke(state["messages"])
+    }
+```
+
+- This is the **brain node**:
+    
+    - Input = conversation history.
+        
+    - Output = either (a) text response or (b) a structured tool call.
+        
+
+Because we used `llm_with_tools`, it can produce tool calls.
+
+---
+
+### **(e) Tool Node**
+
+```python
+builder.add_node("tools", ToolNode(tools))
+```
+
+- `ToolNode` takes any tool call the LLM emits and executes the actual Python function.
+    
+- It transforms _intention_ → _action_.
+    
+- E.g., LLM says: `{ "tool": "get_stock_price", "args": {"symbol": "AMZN"} }` → Python runs `get_stock_price("AMZN")`.
+    
+
+---
+
+### **(f) Graph Construction**
+
+```python
+builder = StateGraph(State)
+builder.add_node(chatbot)
+builder.add_node("tools", ToolNode(tools))
+
+builder.add_edge(START, "chatbot")
+```
+
+- Graph always begins at `START`.
+    
+- First step: run the chatbot node.
+    
+
+---
+
+### **(g) Conditional Routing**
+
+```python
+builder.add_conditional_edges("chatbot", tools_condition,
+    {
+        "tools": "tools", 
+        END: END 
+    }
+)
+```
+
+- After chatbot runs, we check:
+    
+    - If output includes a tool call → go to `tools`.
+        
+    - If no tool call → go directly to `END`.
+        
+
+This decision is automated by `tools_condition`.
+
+---
+
+### **(h) Feeding Tool Results Back**
+
+```python
+builder.add_edge("tools", "chatbot")
+builder.add_edge("chatbot", END)
+```
+
+- If a tool executes, its raw result goes back into `chatbot`.
+    
+- The chatbot then **phrases the result nicely** into a natural sentence.
+    
+- Finally → `END`.
+    
+
+Without this loop, user would just see `150.0` instead of:  
+_"The current price of AMZN is 150.0."_
+
+---
+
+### **(i) Running the Graph**
+
+```python
+graph = builder.compile()
+state = graph.invoke({
+    "messages": [{"role": "user", "content": "What is the price of AMZN stock right now?"}]
+})
+print(state["messages"][-1].content)
+```
+
+- `graph.invoke` runs the whole flow:
+    
+    1. User input is passed to chatbot.
+        
+    2. Chatbot decides → tool call.
+        
+    3. Tool executes.
+        
+    4. Result fed back to chatbot.
+        
+    5. Final response returned.
+        
+
+---
+
+## 3. Output Example
+
+User query:
+
+```
+What is the price of AMZN stock right now?
+```
+
+Final chatbot output:
+
+```
+The current price of AMZN stock is 150.0.
+```
+
+---
+
+## 4. Key Insights
+
+- **LLM is the planner, tools are executors.**
+    
+- `@tool` converts normal functions into callable APIs for the model.
+    
+- `bind_tools` is critical: without it, LLM doesn’t know your tool exists.
+    
+- **LangGraph flow** ensures modular orchestration: you can add more tools or nodes without changing chatbot logic.
+    
+- Returning tool results into the chatbot makes responses user-friendly.
+    
+
+---
+
+⚡ In essence: This pattern is how you move from a plain chatbot → a real **agentic assistant** that mixes reasoning with action.
+
+---
+
+Do you want me to expand this further into a **real-world analogy** (like how the LLM acts as a manager who assigns tasks to employees = tools), so it sticks more intuitively?

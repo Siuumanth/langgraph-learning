@@ -20,8 +20,23 @@
               "icon": "lucide-file",
               "title": "basics.md"
             }
+          },
+          {
+            "id": "0b7e0d517b13b19b",
+            "type": "leaf",
+            "state": {
+              "type": "markdown",
+              "state": {
+                "file": "agent-working.md.md",
+                "mode": "source",
+                "source": false
+              },
+              "icon": "lucide-file",
+              "title": "agent-working.md"
+            }
           }
-        ]
+        ],
+        "currentTab": 1
       }
     ],
     "direction": "vertical"
@@ -78,7 +93,8 @@
       }
     ],
     "direction": "horizontal",
-    "width": 300
+    "width": 300,
+    "collapsed": true
   },
   "right": {
     "id": "34aec10eaa4093ae",
@@ -169,14 +185,19 @@
       "bases:Create new base": false
     }
   },
-  "active": "4effed3f7b23186b",
+  "active": "0b7e0d517b13b19b",
   "lastOpenFiles": [
-    "4-img.png",
+    "basics.md.md",
+    "5_memory.ipynb",
+    "5_tool_call .ipynb",
+    "4_tool_call copy.ipynb",
+    "5-img.png",
     "image copy.png",
+    "agent-working.md.md",
+    "4-img.png",
     "2_graph-condition.ipynb",
     "1_simple_graph.ipynb",
     "4_tool_call.ipynb",
-    "3_chatbot copy.ipynb",
-    "basics.md.md"
+    "3_chatbot copy.ipynb"
   ]
 }
